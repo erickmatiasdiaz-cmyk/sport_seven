@@ -41,11 +41,16 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const amount = getReservationPaymentAmount(
-      reservation.court.price60,
-      reservation.court.price90,
-      reservation.durationMinutes
-    );
+    // Se cobra el monto congelado al crear la reserva; el recalculo con el
+    // precio actual queda solo como fallback para reservas antiguas sin monto.
+    const amount =
+      reservation.amount && reservation.amount > 0
+        ? reservation.amount
+        : getReservationPaymentAmount(
+            reservation.court.price60,
+            reservation.court.price90,
+            reservation.durationMinutes
+          );
 
     if (!amount || amount <= 0) {
       return NextResponse.json({ error: 'Monto de pago invalido' }, { status: 400 });

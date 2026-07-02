@@ -1,31 +1,6 @@
 import { prisma } from './prisma';
 import { getPaymentHoldExpirationDate } from '@/lib/reservations';
-
-const APP_TIME_ZONE = 'America/Santiago';
-
-function getCurrentDateTimeInAppTimeZone() {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: APP_TIME_ZONE,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  }).formatToParts(new Date());
-
-  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
-
-  return {
-    date: `${values.year}-${values.month}-${values.day}`,
-    minutes: Number(values.hour) * 60 + Number(values.minute),
-  };
-}
-
-function timeToMinutes(time: string) {
-  const [hour, minute] = time.split(':').map(Number);
-  return hour * 60 + minute;
-}
+import { getCurrentDateTimeInAppTimeZone, timeToMinutes } from '@/lib/time';
 
 export function isPastSlot(date: string, startTime: string) {
   const now = getCurrentDateTimeInAppTimeZone();
@@ -33,7 +8,7 @@ export function isPastSlot(date: string, startTime: string) {
 }
 
 // Generate time slots for a court based on its configuration
-function generateTimeSlotsForCourt(
+export function generateTimeSlotsForCourt(
   openingTime: string,
   closingTime: string,
   durationMinutes: 60 | 90

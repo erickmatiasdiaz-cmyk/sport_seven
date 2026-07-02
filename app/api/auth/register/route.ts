@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { hashPassword, setAuthCookie } from '@/lib/auth';
 import { rateLimit } from '@/lib/rate-limit';
+import { isValidPassword, isValidPhone, normalizeEmail, normalizeText } from '@/lib/validation';
 
 // POST /api/auth/register
 export async function POST(request: NextRequest) {
@@ -37,25 +38,40 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const normalizedEmail = String(email).trim();
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(normalizedEmail)) {
+    const normalizedName = normalizeText(name, 100, 2);
+    if (!normalizedName) {
+      return NextResponse.json(
+        { error: 'El nombre debe tener entre 2 y 100 caracteres' },
+        { status: 400 }
+      );
+    }
+
+    // Se guarda en minusculas para que el login no dependa de la capitalizacion.
+    const normalizedEmail = normalizeEmail(typeof email === 'string' ? email.trim() : email);
+    if (!normalizedEmail) {
       return NextResponse.json(
         { error: 'El email no es válido' },
         { status: 400 }
       );
     }
 
-    if (String(password).length < 8) {
+    if (!isValidPassword(password)) {
       return NextResponse.json(
-        { error: 'La contraseña debe tener al menos 8 caracteres' },
+        { error: 'La contraseña debe tener entre 8 y 72 caracteres' },
         { status: 400 }
       );
     }
 
-    // Check if user already exists
-    const existingUser = await prisma.user.findUnique({
-      where: { email: normalizedEmail },
+    if (phone && !isValidPhone(phone)) {
+      return NextResponse.json(
+        { error: 'El teléfono no es válido' },
+        { status: 400 }
+      );
+    }
+
+    // Check if user already exists (case-insensitive por cuentas antiguas)
+    const existingUser = await prisma.user.findFirst({
+      where: { email: { equals: normalizedEmail, mode: 'insensitive' } },
     });
 
     if (existingUser) {
@@ -71,9 +87,9 @@ export async function POST(request: NextRequest) {
     // Create user
     const user = await prisma.user.create({
       data: {
-        name,
+        name: normalizedName,
         email: normalizedEmail,
-        phone,
+        phone: phone ? String(phone).trim() : undefined,
         password: hashedPassword,
         role: 'user',
       },

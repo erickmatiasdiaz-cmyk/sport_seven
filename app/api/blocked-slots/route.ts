@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAdmin } from '@/lib/auth';
+import { isValidDateString, isValidTimeString, normalizeText } from '@/lib/validation';
 
 export async function GET(request: NextRequest) {
   try {
@@ -58,13 +59,20 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    if (!isValidDateString(date) || !isValidTimeString(startTime) || !isValidTimeString(endTime)) {
+      return NextResponse.json(
+        { error: 'Fecha u horario con formato invalido' },
+        { status: 400 }
+      );
+    }
+
     const blockedSlot = await prisma.blockedSlot.create({
       data: {
         courtId,
         date,
         startTime,
         endTime,
-        reason: reason || 'Mantenimiento',
+        reason: (reason && normalizeText(reason, 200)) || 'Mantenimiento',
       },
       include: {
         court: true,

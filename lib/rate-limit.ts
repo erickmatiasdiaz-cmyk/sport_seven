@@ -6,7 +6,22 @@ interface RateLimitOptions {
   windowMs: number;
 }
 
+// Limite en memoria: en serverless cada instancia cuenta aparte y un cold
+// start lo resetea, asi que es solo una primera barrera (para un limite
+// estricto haria falta un backend compartido tipo Upstash/Redis).
 const buckets = new Map<string, { count: number; resetAt: number }>();
+
+// Evita crecimiento sin limite en procesos de vida larga: al superar el
+// umbral se barren las entradas ya vencidas.
+const SWEEP_THRESHOLD = 1000;
+
+function sweepExpired(now: number) {
+  if (buckets.size < SWEEP_THRESHOLD) return;
+
+  for (const [key, bucket] of buckets) {
+    if (bucket.resetAt <= now) buckets.delete(key);
+  }
+}
 
 function getClientIp(request: NextRequest) {
   const forwardedFor = request.headers.get('x-forwarded-for');
@@ -17,6 +32,7 @@ function getClientIp(request: NextRequest) {
 
 export function rateLimit(request: NextRequest, options: RateLimitOptions) {
   const now = Date.now();
+  sweepExpired(now);
   const key = `${options.keyPrefix}:${getClientIp(request)}`;
   const current = buckets.get(key);
 

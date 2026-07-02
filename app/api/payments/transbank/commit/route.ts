@@ -6,6 +6,8 @@ import { commitWebpayTransaction, isWebpayApproved } from '@/lib/transbank';
 // requiere autenticacion: la correlacion se hace por el token de Webpay, y la
 // confirmacion es autoritativa porque consultamos a Transbank (commit).
 
+type PaymentResult = 'success' | 'failure' | 'conflict';
+
 function getAppUrl(request: NextRequest) {
   const configuredUrl = process.env.NEXT_PUBLIC_APP_URL;
   if (configuredUrl) return configuredUrl.replace(/\/$/, '');
@@ -13,8 +15,17 @@ function getAppUrl(request: NextRequest) {
   return new URL(request.url).origin;
 }
 
-function redirectToResult(request: NextRequest, result: 'success' | 'failure') {
+function redirectToResult(request: NextRequest, result: PaymentResult) {
   return NextResponse.redirect(`${getAppUrl(request)}/mis-reservas?payment=${result}`, 303);
+}
+
+function isOverlapConflict(error: any) {
+  const message = String(error?.message ?? '');
+  return (
+    error?.code === 'P2002' ||
+    error?.code === 'P2034' ||
+    message.includes('reservations_no_overlap')
+  );
 }
 
 async function readTokens(request: NextRequest) {
@@ -58,7 +69,18 @@ async function markAborted(token: string) {
   });
 }
 
-async function handle(request: NextRequest) {
+// El dinero ya se cobro pero la reserva no puede confirmarse (horario tomado
+// por otro mientras se pagaba, o reserva cancelada). Queda marcado para
+// devolucion manual y el usuario ve un mensaje claro.
+async function markNeedsRefund(reservationId: string, reason: string) {
+  console.error(`[payments/commit] needs_refund reservation=${reservationId}: ${reason}`);
+  await prisma.payment.update({
+    where: { externalReference: reservationId },
+    data: { status: 'needs_refund' },
+  });
+}
+
+async function handleCommit(request: NextRequest) {
   const { tokenWs, tbkToken } = await readTokens(request);
 
   // Solo se confirma cuando llega token_ws SIN TBK_TOKEN. Si aparece TBK_TOKEN
@@ -90,49 +112,92 @@ async function handle(request: NextRequest) {
   // buy_order y session_id se setean = reservationId al crear la transaccion.
   const reservationId = existing?.reservationId || commit.buy_order || commit.session_id;
 
-  await prisma.$transaction(async (tx) => {
-    const reservation = await tx.reservation.findUnique({ where: { id: reservationId } });
-    if (!reservation) return;
+  const reservation = await prisma.reservation.findUnique({ where: { id: reservationId } });
+  if (!reservation) {
+    console.error(`[payments/commit] reserva no encontrada: ${reservationId}`);
+    return redirectToResult(request, approved ? 'conflict' : 'failure');
+  }
 
-    const payment = await tx.payment.findUnique({
-      where: { externalReference: reservationId },
-    });
-    const expectedAmount = payment?.amount ?? 0;
+  const payment = await prisma.payment.findUnique({
+    where: { externalReference: reservationId },
+  });
+  const expectedAmount = payment?.amount ?? 0;
 
-    // Defensa en profundidad: no confirmar si pagaron menos de lo esperado.
-    const amountMismatch = approved && expectedAmount > 0 && commit.amount < expectedAmount;
-    const finalApproved = approved && !amountMismatch;
+  // Defensa en profundidad: no confirmar si pagaron menos de lo esperado.
+  const amountMismatch = approved && expectedAmount > 0 && commit.amount < expectedAmount;
 
-    const paymentData = {
-      provider: 'transbank',
-      token: tokenWs,
-      buyOrder: commit.buy_order,
-      amount: commit.amount > 0 ? commit.amount : expectedAmount,
-      status: finalApproved ? 'approved' : 'rejected',
-      rawStatus: commit.status,
-      providerPaymentId: commit.authorization_code || null,
-      authorizationCode: commit.authorization_code || null,
-      paymentTypeCode: commit.payment_type_code || null,
-      installments: commit.installments_number ?? null,
-      paidAt: finalApproved ? new Date() : null,
-    };
+  // El resultado del cobro se persiste ANTES y fuera de la transaccion que
+  // confirma la reserva: si la confirmacion falla, el registro del dinero
+  // cobrado nunca se pierde.
+  const paymentData = {
+    provider: 'transbank',
+    token: tokenWs,
+    buyOrder: commit.buy_order,
+    amount: commit.amount > 0 ? commit.amount : expectedAmount,
+    status: approved ? (amountMismatch ? 'needs_refund' : 'approved') : 'rejected',
+    rawStatus: commit.status,
+    providerPaymentId: commit.authorization_code || null,
+    authorizationCode: commit.authorization_code || null,
+    paymentTypeCode: commit.payment_type_code || null,
+    installments: commit.installments_number ?? null,
+    paidAt: approved ? new Date() : null,
+  };
 
-    await tx.payment.upsert({
-      where: { externalReference: reservationId },
-      update: paymentData,
-      create: { reservationId, externalReference: reservationId, ...paymentData },
-    });
-
-    if (reservation.status === 'cancelled') return;
-    if (amountMismatch) return;
-
-    await tx.reservation.update({
-      where: { id: reservationId },
-      data: { status: finalApproved ? 'confirmed' : 'payment_failed' },
-    });
+  await prisma.payment.upsert({
+    where: { externalReference: reservationId },
+    update: paymentData,
+    create: { reservationId, externalReference: reservationId, ...paymentData },
   });
 
-  return redirectToResult(request, approved ? 'success' : 'failure');
+  if (!approved) {
+    if (reservation.status === 'pending_payment') {
+      await prisma.reservation.update({
+        where: { id: reservationId },
+        data: { status: 'payment_failed' },
+      });
+    }
+    return redirectToResult(request, 'failure');
+  }
+
+  if (amountMismatch) {
+    console.error(
+      `[payments/commit] monto insuficiente reservation=${reservationId} esperado=${expectedAmount} pagado=${commit.amount}`
+    );
+    return redirectToResult(request, 'conflict');
+  }
+
+  if (reservation.status === 'cancelled') {
+    await markNeedsRefund(reservationId, 'la reserva fue cancelada durante el pago');
+    return redirectToResult(request, 'conflict');
+  }
+
+  try {
+    await prisma.reservation.update({
+      where: { id: reservationId },
+      data: { status: 'confirmed' },
+    });
+  } catch (error) {
+    // El hold expiro mientras se pagaba y otro usuario tomo el horario: el
+    // constraint de no-solapamiento impide confirmar.
+    if (isOverlapConflict(error)) {
+      await markNeedsRefund(reservationId, 'el horario fue tomado por otra reserva durante el pago');
+      return redirectToResult(request, 'conflict');
+    }
+    throw error;
+  }
+
+  return redirectToResult(request, 'success');
+}
+
+async function handle(request: NextRequest) {
+  try {
+    return await handleCommit(request);
+  } catch (error) {
+    // Nunca responder 500 al navegador que vuelve de Webpay: el usuario debe
+    // aterrizar en la app con un mensaje, y el detalle queda en los logs.
+    console.error('[payments/commit]', error);
+    return redirectToResult(request, 'failure');
+  }
 }
 
 export async function POST(request: NextRequest) {

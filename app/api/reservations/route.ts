@@ -1,8 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { isSlotAvailable } from '@/lib/availability';
-import { requireAdmin, requireUser } from '@/lib/auth';
-import { expireStalePendingPaymentsForSlot } from '@/lib/reservations';
+import { requireUser } from '@/lib/auth';
+import {
+  expireStalePendingPaymentsForSlot,
+  getCancellationWindowHours,
+  getReservationPaymentAmount,
+  isWithinCancellationWindow,
+} from '@/lib/reservations';
+import { isValidDateString, isValidPhone, isValidTimeString, normalizeText } from '@/lib/validation';
 
 function isValidStatus(status: unknown) {
   return (
@@ -113,6 +119,28 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const normalizedName = normalizeText(customerName, 100, 2);
+    if (!normalizedName) {
+      return NextResponse.json(
+        { error: 'El nombre debe tener entre 2 y 100 caracteres' },
+        { status: 400 }
+      );
+    }
+
+    if (!isValidPhone(customerPhone)) {
+      return NextResponse.json(
+        { error: 'El teléfono no es válido' },
+        { status: 400 }
+      );
+    }
+
+    if (!isValidDateString(date) || !isValidTimeString(startTime) || !isValidTimeString(endTime)) {
+      return NextResponse.json(
+        { error: 'Fecha u horario con formato invalido' },
+        { status: 400 }
+      );
+    }
+
     const duration = durationMinutes || minutesBetween(startTime, endTime);
     if (duration !== 60 && duration !== 90) {
       return NextResponse.json(
@@ -168,12 +196,15 @@ export async function POST(request: NextRequest) {
       data: {
         userId: user.id,
         courtId,
-        customerName,
-        customerPhone,
+        customerName: normalizedName,
+        customerPhone: String(customerPhone).trim(),
         date,
         startTime,
         endTime,
         durationMinutes: duration,
+        // Congela el monto con el precio vigente: si el admin cambia el precio
+        // de la cancha despues, esta reserva se cobra igual que se ofrecio.
+        amount: getReservationPaymentAmount(court.price60, court.price90, duration),
         status: reservationStatus,
       },
       include: {
@@ -242,6 +273,21 @@ export async function PATCH(request: NextRequest) {
     if (user?.role !== 'admin' && status !== 'cancelled') {
       return NextResponse.json(
         { error: 'Solo puedes cancelar tus reservas' },
+        { status: 403 }
+      );
+    }
+
+    // Una reserva ya pagada solo se puede cancelar con la anticipacion minima
+    // configurada (el pago se devuelve manualmente); el admin no tiene limite.
+    if (
+      user?.role !== 'admin' &&
+      reservation.status === 'confirmed' &&
+      !isWithinCancellationWindow(reservation.date, reservation.startTime)
+    ) {
+      return NextResponse.json(
+        {
+          error: `Las reservas pagadas solo se pueden cancelar con al menos ${getCancellationWindowHours()} horas de anticipación. Contacta al administrador.`,
+        },
         { status: 403 }
       );
     }

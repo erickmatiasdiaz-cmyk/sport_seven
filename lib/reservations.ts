@@ -1,6 +1,11 @@
 import { prisma } from '@/lib/prisma';
+import { minutesUntilSlot, type AppDateTime } from '@/lib/time';
 
-const DEFAULT_PAYMENT_HOLD_MINUTES = 5;
+// El hold debe cubrir el flujo completo de Webpay (tarjeta + 2FA del banco),
+// que facilmente supera los 5 minutos. Si expira mientras el usuario paga y
+// otro toma el horario, el cobro queda en needs_refund.
+const DEFAULT_PAYMENT_HOLD_MINUTES = 15;
+const DEFAULT_CANCELLATION_WINDOW_HOURS = 24;
 
 export function getPaymentHoldMinutes() {
   const configured = Number(process.env.PAYMENT_HOLD_MINUTES || DEFAULT_PAYMENT_HOLD_MINUTES);
@@ -23,6 +28,24 @@ export function getReservationPaymentAmount(
   }
 
   return durationMinutes === 90 ? Number(price90 || 0) : Number(price60 || 0);
+}
+
+// Horas de anticipacion minima con que un usuario puede cancelar una reserva
+// ya pagada. 0 deshabilita la restriccion.
+export function getCancellationWindowHours() {
+  const configured = Number(process.env.CANCELLATION_WINDOW_HOURS ?? DEFAULT_CANCELLATION_WINDOW_HOURS);
+  return Number.isFinite(configured) && configured >= 0
+    ? configured
+    : DEFAULT_CANCELLATION_WINDOW_HOURS;
+}
+
+// Aplica solo a reservas confirmadas (pagadas) de usuarios normales; las
+// pendientes de pago se pueden cancelar siempre y el admin no tiene limite.
+export function isWithinCancellationWindow(date: string, startTime: string, now?: AppDateTime) {
+  const windowHours = getCancellationWindowHours();
+  if (windowHours === 0) return true;
+
+  return minutesUntilSlot(date, startTime, now) >= windowHours * 60;
 }
 
 export async function expireStalePendingPayments() {

@@ -16,6 +16,7 @@ interface Reservation {
   startTime: string;
   endTime: string;
   durationMinutes?: number;
+  amount?: number | null;
   status: string;
   createdAt: string;
   user?: {
@@ -43,6 +44,7 @@ function MyReservationsContent() {
   const [loading, setLoading] = useState(true);
   const [showSuccess, setShowSuccess] = useState(success === 'true' || paymentResult === 'success');
   const [showFailure, setShowFailure] = useState(paymentResult === 'failure');
+  const [showConflict, setShowConflict] = useState(paymentResult === 'conflict');
   const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [showCancelModal, setShowCancelModal] = useState<string | null>(null);
   const [currentTime, setCurrentTime] = useState(new Date());
@@ -173,7 +175,11 @@ function MyReservationsContent() {
 
   const getPriceLabel = (reservation: Reservation) => {
     const duration = reservation.durationMinutes || 60;
-    const price = duration === 90 ? reservation.court.price90 : reservation.court.price60;
+    // Prefiere el monto congelado al crear la reserva (lo que realmente se
+    // cobra); el precio actual de la cancha es solo fallback para antiguas.
+    const price =
+      reservation.amount ||
+      (duration === 90 ? reservation.court.price90 : reservation.court.price60);
     if (!price) return null;
     return new Intl.NumberFormat('es-CL', {
       style: 'currency',
@@ -370,6 +376,15 @@ function MyReservationsContent() {
       {/* Compact Header */}
       <header className="premium-top-gradient">
         <div className="relative header-container px-5 pt-6 pb-5">
+          <Link
+            href="/perfil"
+            aria-label="Mi perfil"
+            className="absolute top-6 right-5 w-9 h-9 bg-white/15 hover:bg-white/25 rounded-full flex items-center justify-center transition-colors"
+          >
+            <svg className="w-5 h-5 text-white" fill="none" stroke="currentColor" strokeWidth={1.8} viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M5.121 17.804A9 9 0 0118 20H9a4 4 0 01-3.879-2.196zM15 11a3 3 0 11-6 0 3 3 0 016 0z" />
+            </svg>
+          </Link>
           <h1 className="text-2xl font-extrabold text-white leading-tight">
             {showAdminMetadata ? 'Reservas del Sistema' : 'Mis Reservas'}
           </h1>
@@ -405,6 +420,31 @@ function MyReservationsContent() {
             <div>
               <p className="font-semibold text-sm">Pago rechazado o cancelado</p>
               <p className="text-xs text-red-600 mt-0.5">La reserva no se concretó. Puedes intentar nuevamente con otro medio de pago.</p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Conflict Toast: pago recibido pero la reserva no se pudo confirmar */}
+      {showConflict && (
+        <div className="mx-4 mt-4 bg-amber-50 border border-amber-300 text-amber-900 px-4 py-3 rounded-2xl animate-slide-down shadow-sm">
+          <div className="flex items-start gap-2">
+            <div className="w-8 h-8 bg-amber-100 rounded-full flex items-center justify-center flex-shrink-0">
+              <svg className="w-4 h-4 text-amber-600" fill="currentColor" viewBox="0 0 20 20">
+                <path fillRule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 102 0V6a1 1 0 00-1-1z" clipRule="evenodd" />
+              </svg>
+            </div>
+            <div>
+              <p className="font-semibold text-sm">Tu pago fue recibido, pero la reserva no se pudo confirmar</p>
+              <p className="text-xs text-amber-700 mt-0.5">
+                El horario dejó de estar disponible mientras pagabas. Nos contactaremos contigo para gestionar la devolución.
+              </p>
+              <button
+                onClick={() => setShowConflict(false)}
+                className="text-xs font-semibold text-amber-800 underline mt-1.5"
+              >
+                Entendido
+              </button>
             </div>
           </div>
         </div>

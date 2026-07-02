@@ -18,6 +18,8 @@ model User {
   phone     String?
   password  String
   role      String         @default("user") // "user" or "admin"
+  // Se incrementa al cambiar la contraseña para invalidar sesiones emitidas antes.
+  sessionVersion Int       @default(0)
   createdAt DateTime       @default(now())
   reservations Reservation[]
 
@@ -55,6 +57,9 @@ model Reservation {
   startTime       String
   endTime         String
   durationMinutes Int      @default(60)
+  // Monto en CLP congelado al crear la reserva; el cobro usa este valor para
+  // que un cambio de precio de la cancha no altere reservas ya tomadas.
+  amount          Int?
   status          String   @default("confirmed")
   createdAt       DateTime @default(now())
   payments        Payment[]
