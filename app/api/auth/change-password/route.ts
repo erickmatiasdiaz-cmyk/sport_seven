@@ -9,7 +9,7 @@ import { isValidPassword } from '@/lib/validation';
 // anteriores (incrementa sessionVersion); esta sesion recibe un token nuevo.
 export async function POST(request: NextRequest) {
   try {
-    const limited = rateLimit(request, {
+    const limited = await rateLimit(request, {
       keyPrefix: 'auth:change-password',
       maxRequests: 5,
       windowMs: 60 * 1000,

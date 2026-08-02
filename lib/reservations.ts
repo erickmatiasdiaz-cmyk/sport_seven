@@ -24,7 +24,8 @@ export function getReservationPaymentAmount(
   durationMinutes = 60
 ) {
   if (process.env.PAYMENT_MODE === 'deposit') {
-    return Number(process.env.RESERVATION_DEPOSIT_AMOUNT || 5000);
+    const configured = Number(process.env.RESERVATION_DEPOSIT_AMOUNT || 5000);
+    return Number.isInteger(configured) && configured > 0 ? configured : 5000;
   }
 
   return durationMinutes === 90 ? Number(price90 || 0) : Number(price60 || 0);

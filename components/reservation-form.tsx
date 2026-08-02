@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useAuth } from '@/contexts/AuthContext';
 import { redirectToWebpay } from '@/lib/redirect-to-webpay';
 
@@ -198,7 +199,16 @@ export default function ReservationForm({
         <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
         </svg>
-        Al confirmar aceptas nuestros términos y condiciones
+        <span>
+          Al confirmar aceptas nuestros{' '}
+          <Link href="/terminos" className="font-bold text-[#F7931E] underline-offset-2 hover:underline">
+            terminos y condiciones
+          </Link>
+          {' '}y la{' '}
+          <Link href="/cancelaciones" className="font-bold text-[#F7931E] underline-offset-2 hover:underline">
+            politica de cancelacion
+          </Link>
+        </span>
       </p>
     </form>
   );

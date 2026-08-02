@@ -13,7 +13,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
 
       # postinstall corre "prisma generate", necesario para el typecheck
@@ -24,3 +24,11 @@ jobs:
       - run: npm run typecheck
 
       - run: npm test
+
+      - run: npm audit --audit-level=high
+
+      - run: npm run build
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+          DIRECT_URL: postgresql://postgres:postgres@localhost:5432/postgres
+          AUTH_SECRET: ci-only-secret-not-used-at-runtime

@@ -9,7 +9,20 @@ export interface AppDateTime {
   minutes: number; // minutos desde medianoche
 }
 
+export function getDateStringInAppTimeZone(date = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: APP_TIME_ZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date);
+
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
 export function getCurrentDateTimeInAppTimeZone(): AppDateTime {
+  const now = new Date();
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone: APP_TIME_ZONE,
     year: 'numeric',
@@ -18,12 +31,12 @@ export function getCurrentDateTimeInAppTimeZone(): AppDateTime {
     hour: '2-digit',
     minute: '2-digit',
     hourCycle: 'h23',
-  }).formatToParts(new Date());
+  }).formatToParts(now);
 
   const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
 
   return {
-    date: `${values.year}-${values.month}-${values.day}`,
+    date: getDateStringInAppTimeZone(now),
     minutes: Number(values.hour) * 60 + Number(values.minute),
   };
 }

@@ -1,14 +1,21 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { isSlotAvailable } from '@/lib/availability';
+import { isPastSlot } from '@/lib/availability';
 import { requireUser } from '@/lib/auth';
+import { rateLimit } from '@/lib/rate-limit';
 import {
-  expireStalePendingPaymentsForSlot,
   getCancellationWindowHours,
+  getPaymentHoldExpirationDate,
   getReservationPaymentAmount,
   isWithinCancellationWindow,
 } from '@/lib/reservations';
 import { isValidDateString, isValidPhone, isValidTimeString, normalizeText } from '@/lib/validation';
+import {
+  ACTIVE_RESERVATION_STATUSES,
+  isConfiguredCourtSlot,
+  lockCourtDate,
+  SlotUnavailableError,
+} from '@/lib/booking';
 
 function isValidStatus(status: unknown) {
   return (
@@ -70,7 +77,17 @@ export async function GET(request: NextRequest) {
         court: true,
         payments: {
           orderBy: { createdAt: 'desc' },
-          take: 1,
+          select: {
+            id: true,
+            amount: true,
+            currency: true,
+            status: true,
+            paidAt: true,
+            refundAmount: true,
+            refundType: true,
+            refundedAt: true,
+            createdAt: true,
+          },
         },
         user: {
           select: {
@@ -102,6 +119,14 @@ export async function POST(request: NextRequest) {
   try {
     const { user, response } = await requireUser(request);
     if (response) return response;
+
+    const limited = await rateLimit(request, {
+      keyPrefix: 'reservations:create',
+      identifier: user.id,
+      maxRequests: user.role === 'admin' ? 60 : 12,
+      windowMs: 60 * 60 * 1000,
+    });
+    if (limited) return limited;
 
     const body = await request.json().catch(() => null);
     if (!body || typeof body !== 'object') {
@@ -174,47 +199,84 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Libera holds de pago vencidos solo para esta cancha+fecha (consulta barata
-    // e indexada) antes de validar disponibilidad y crear, en vez del UPDATE global.
-    await expireStalePendingPaymentsForSlot(courtId, date);
-
     // Solo un admin puede fijar el estado al crear (p. ej. reservas manuales).
     // Un usuario normal siempre crea la reserva pendiente de pago para no
     // poder saltarse Webpay.
     const reservationStatus =
       user.role === 'admin' && isValidStatus(status) ? status : 'pending_payment';
-    const available = await isSlotAvailable(courtId, date, startTime, endTime);
-
-    if (!available) {
+    if (
+      isPastSlot(date, startTime) ||
+      !isConfiguredCourtSlot(
+        court.openingTime,
+        court.closingTime,
+        duration,
+        startTime,
+        endTime
+      )
+    ) {
       return NextResponse.json(
-        { error: 'Este horario no esta disponible' },
-        { status: 409 }
+        { error: 'El horario no pertenece a los horarios configurados para esta cancha' },
+        { status: 400 }
       );
     }
 
-    const reservation = await prisma.reservation.create({
-      data: {
-        userId: user.id,
-        courtId,
-        customerName: normalizedName,
-        customerPhone: String(customerPhone).trim(),
-        date,
-        startTime,
-        endTime,
-        durationMinutes: duration,
-        // Congela el monto con el precio vigente: si el admin cambia el precio
-        // de la cancha despues, esta reserva se cobra igual que se ofrecio.
-        amount: getReservationPaymentAmount(court.price60, court.price90, duration),
-        status: reservationStatus,
-      },
-      include: {
-        court: true,
-      },
+    const reservation = await prisma.$transaction(async (tx) => {
+      await lockCourtDate(tx, courtId, date);
+
+      await tx.reservation.updateMany({
+        where: {
+          courtId,
+          date,
+          status: 'pending_payment',
+          createdAt: { lt: getPaymentHoldExpirationDate() },
+        },
+        data: { status: 'expired' },
+      });
+
+      const [overlappingReservation, overlappingBlock] = await Promise.all([
+        tx.reservation.findFirst({
+          where: {
+            courtId,
+            date,
+            status: { in: [...ACTIVE_RESERVATION_STATUSES] },
+            startTime: { lt: endTime },
+            endTime: { gt: startTime },
+          },
+          select: { id: true },
+        }),
+        tx.blockedSlot.findFirst({
+          where: {
+            courtId,
+            date,
+            startTime: { lt: endTime },
+            endTime: { gt: startTime },
+          },
+          select: { id: true },
+        }),
+      ]);
+
+      if (overlappingReservation || overlappingBlock) throw new SlotUnavailableError();
+
+      return tx.reservation.create({
+        data: {
+          userId: user.id,
+          courtId,
+          customerName: normalizedName,
+          customerPhone: String(customerPhone).trim(),
+          date,
+          startTime,
+          endTime,
+          durationMinutes: duration,
+          amount: getReservationPaymentAmount(court.price60, court.price90, duration),
+          status: reservationStatus,
+        },
+        include: { court: true },
+      });
     });
 
     return NextResponse.json(reservation, { status: 201 });
   } catch (error: any) {
-    if (isReservationConflict(error)) {
+    if (error instanceof SlotUnavailableError || isReservationConflict(error)) {
       return NextResponse.json(
         { error: 'Este horario no esta disponible' },
         { status: 409 }
@@ -292,12 +354,23 @@ export async function PATCH(request: NextRequest) {
       );
     }
 
-    const updated = await prisma.reservation.update({
-      where: { id },
-      data: { status },
-      include: {
-        court: true,
-      },
+    const updated = await prisma.$transaction(async (tx) => {
+      const result = await tx.reservation.update({
+        where: { id },
+        data: { status },
+        include: { court: true },
+      });
+
+      // Se revisan los pagos siempre que se cancela. Esto tambien cubre la
+      // carrera en que Webpay confirma entre la lectura anterior y este UPDATE.
+      if (status === 'cancelled') {
+        await tx.payment.updateMany({
+          where: { reservationId: id, status: 'approved' },
+          data: { status: 'needs_refund' },
+        });
+      }
+
+      return result;
     });
 
     return NextResponse.json(updated);

@@ -7,6 +7,7 @@ import AuthGuard from '@/components/auth-guard';
 import AvailabilityCalendar from '@/components/availability-calendar';
 import ReservationForm from '@/components/reservation-form';
 import { useAuth } from '@/contexts/AuthContext';
+import { getDateStringInAppTimeZone } from '@/lib/time';
 
 interface Court {
   id: string;
@@ -23,13 +24,6 @@ interface TimeSlot {
   endTime: string;
 }
 
-function formatLocalDate(date: Date) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
-
 function ReservationPageContent() {
   const searchParams = useSearchParams();
   const courtIdParam = searchParams.get('courtId');
@@ -43,9 +37,11 @@ function ReservationPageContent() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    const controller = new AbortController();
+
     async function fetchCourts() {
       try {
-        const res = await fetch('/api/courts');
+        const res = await fetch('/api/courts', { signal: controller.signal });
         if (!res.ok) throw new Error('Error');
         const data = await res.json();
         setCourts(data);
@@ -59,28 +55,30 @@ function ReservationPageContent() {
           setDuration(initialCourt.allows60 ? 60 : 90);
         }
       } catch (error) {
+        if (controller.signal.aborted) return;
         console.error('Error:', error);
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     }
     fetchCourts();
+    return () => controller.abort();
   }, [courtIdParam]);
 
   useEffect(() => {
-    const today = new Date();
-    setSelectedDate(formatLocalDate(today));
+    setSelectedDate(getDateStringInAppTimeZone());
   }, []);
 
   const getNextDays = () => {
     const days: { date: string; label: string; dayName: string; dayNum: number }[] = [];
-    const today = new Date();
+    const todayDate = getDateStringInAppTimeZone();
+    const today = new Date(`${todayDate}T12:00:00Z`);
     for (let i = 0; i < 7; i++) {
       const date = new Date(today);
-      date.setDate(today.getDate() + i);
-      const dateStr = formatLocalDate(date);
-      const dayName = date.toLocaleDateString('es-CL', { weekday: 'short' }).replace('.', '');
-      const dayNum = date.getDate();
+      date.setUTCDate(today.getUTCDate() + i);
+      const dateStr = date.toISOString().slice(0, 10);
+      const dayName = date.toLocaleDateString('es-CL', { weekday: 'short', timeZone: 'UTC' }).replace('.', '');
+      const dayNum = date.getUTCDate();
       days.push({ date: dateStr, label: dateStr, dayName, dayNum });
     }
     return days;

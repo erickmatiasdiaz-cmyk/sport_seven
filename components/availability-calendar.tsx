@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import { getCurrentDateTimeInAppTimeZone } from '@/lib/time';
 
 interface TimeSlot {
   startTime: string;
@@ -31,25 +32,15 @@ interface AvailabilityCalendarProps {
   durationMinutes?: 60 | 90;
 }
 
-function getTodayDate() {
-  const today = new Date();
-  const year = today.getFullYear();
-  const month = String(today.getMonth() + 1).padStart(2, '0');
-  const day = String(today.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
-
 function timeToMinutes(time: string) {
   const [hour, minute] = time.split(':').map(Number);
   return hour * 60 + minute;
 }
 
 function isPastSlot(selectedDate: string, startTime: string) {
-  const today = getTodayDate();
-  const now = new Date();
-  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+  const now = getCurrentDateTimeInAppTimeZone();
 
-  return selectedDate < today || (selectedDate === today && timeToMinutes(startTime) <= nowMinutes);
+  return selectedDate < now.date || (selectedDate === now.date && timeToMinutes(startTime) <= now.minutes);
 }
 
 export default function AvailabilityCalendar({
@@ -67,12 +58,15 @@ export default function AvailabilityCalendar({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    const controller = new AbortController();
+
     const fetchAvailability = async () => {
       setLoading(true);
       setError(null);
       try {
         const res = await fetch(
-          `/api/availability?courtId=${courtId}&date=${selectedDate}&duration=${durationMinutes}`
+          `/api/availability?courtId=${courtId}&date=${selectedDate}&duration=${durationMinutes}`,
+          { signal: controller.signal }
         );
         if (!res.ok) throw new Error('Error fetching availability');
         const data = await res.json();
@@ -81,13 +75,15 @@ export default function AvailabilityCalendar({
         setBlockedSlotsData(data.blockedSlots);
         setCourtSchedule(data.court);
       } catch (err) {
+        if (controller.signal.aborted) return;
         setError('No se pudo cargar la disponibilidad');
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     };
 
     fetchAvailability();
+    return () => controller.abort();
   }, [courtId, selectedDate, durationMinutes]);
 
   useEffect(() => {

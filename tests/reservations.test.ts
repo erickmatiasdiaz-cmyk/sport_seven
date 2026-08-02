@@ -25,6 +25,15 @@ describe('getReservationPaymentAmount', () => {
     expect(getReservationPaymentAmount(20000, 30000, 90)).toBe(7000);
   });
 
+  it('usa un deposito seguro si la configuracion es invalida', () => {
+    vi.stubEnv('PAYMENT_MODE', 'deposit');
+    vi.stubEnv('RESERVATION_DEPOSIT_AMOUNT', '-100');
+    expect(getReservationPaymentAmount(20000, 30000, 60)).toBe(5000);
+
+    vi.stubEnv('RESERVATION_DEPOSIT_AMOUNT', 'no-es-un-numero');
+    expect(getReservationPaymentAmount(20000, 30000, 60)).toBe(5000);
+  });
+
   it('tolera precios nulos', () => {
     vi.stubEnv('PAYMENT_MODE', 'full');
     expect(getReservationPaymentAmount(null, null, 60)).toBe(0);

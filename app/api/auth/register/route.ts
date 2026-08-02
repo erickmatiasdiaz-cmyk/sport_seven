@@ -7,7 +7,7 @@ import { isValidPassword, isValidPhone, normalizeEmail, normalizeText } from '@/
 // POST /api/auth/register
 export async function POST(request: NextRequest) {
   try {
-    const limited = rateLimit(request, {
+    const limited = await rateLimit(request, {
       keyPrefix: 'auth:register',
       maxRequests: 5,
       windowMs: 60 * 1000,
@@ -54,6 +54,14 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       );
     }
+
+    const accountLimited = await rateLimit(request, {
+      keyPrefix: 'auth:register-account',
+      identifier: normalizedEmail,
+      maxRequests: 3,
+      windowMs: 60 * 60 * 1000,
+    });
+    if (accountLimited) return accountLimited;
 
     if (!isValidPassword(password)) {
       return NextResponse.json(

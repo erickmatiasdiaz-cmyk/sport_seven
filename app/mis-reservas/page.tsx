@@ -6,6 +6,7 @@ import Link from 'next/link';
 import AuthGuard from '@/components/auth-guard';
 import { useAuth } from '@/contexts/AuthContext';
 import { redirectToWebpay } from '@/lib/redirect-to-webpay';
+import { getCurrentDateTimeInAppTimeZone, minutesUntilSlot } from '@/lib/time';
 
 interface Reservation {
   id: string;
@@ -19,6 +20,13 @@ interface Reservation {
   amount?: number | null;
   status: string;
   createdAt: string;
+  payments?: Array<{
+    id: string;
+    amount: number;
+    status: string;
+    paidAt?: string | null;
+    createdAt: string;
+  }>;
   user?: {
     id: string;
     name: string;
@@ -45,9 +53,12 @@ function MyReservationsContent() {
   const [showSuccess, setShowSuccess] = useState(success === 'true' || paymentResult === 'success');
   const [showFailure, setShowFailure] = useState(paymentResult === 'failure');
   const [showConflict, setShowConflict] = useState(paymentResult === 'conflict');
+  const [showProcessing, setShowProcessing] = useState(paymentResult === 'processing');
   const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const [payingId, setPayingId] = useState<string | null>(null);
   const [showCancelModal, setShowCancelModal] = useState<string | null>(null);
-  const [currentTime, setCurrentTime] = useState(new Date());
+  const [, setCurrentTime] = useState(new Date());
+  const appNow = getCurrentDateTimeInAppTimeZone();
 
   useEffect(() => {
     if (showSuccess) {
@@ -113,7 +124,11 @@ function MyReservationsContent() {
         throw new Error(data.error || 'Error');
       }
 
-      fetchReservations();
+      const cancelled = reservations.find((reservation) => reservation.id === id);
+      await fetchReservations();
+      if (cancelled?.status === 'confirmed') {
+        alert('Reserva cancelada. La devolucion del pago quedo pendiente de gestion.');
+      }
     } catch (error: any) {
       alert(error.message || 'Error al cancelar la reserva');
     } finally {
@@ -122,6 +137,7 @@ function MyReservationsContent() {
   };
 
   const handlePay = async (id: string) => {
+    setPayingId(id);
     try {
       const res = await fetch('/api/payments/transbank/create', {
         method: 'POST',
@@ -138,6 +154,8 @@ function MyReservationsContent() {
       redirectToWebpay(payment.url, payment.token);
     } catch (error: any) {
       alert(error.message || 'Error al iniciar pago');
+    } finally {
+      setPayingId(null);
     }
   };
 
@@ -160,12 +178,11 @@ function MyReservationsContent() {
   };
 
   const getCountdown = (dateStr: string, startTime: string) => {
-    const reservationDate = new Date(`${dateStr}T${startTime}:00`);
-    const diff = reservationDate.getTime() - currentTime.getTime();
-    if (diff < 0) return null;
-    const hours = Math.floor(diff / (1000 * 60 * 60));
-    const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
-    return { hours, minutes, totalMinutes: Math.floor(diff / (1000 * 60)) };
+    const totalMinutes = minutesUntilSlot(dateStr, startTime, appNow);
+    if (totalMinutes < 0) return null;
+    const hours = Math.floor(totalMinutes / 60);
+    const minutes = totalMinutes % 60;
+    return { hours, minutes, totalMinutes };
   };
 
   const getDurationLabel = (reservation: Reservation) => {
@@ -189,21 +206,18 @@ function MyReservationsContent() {
   };
 
   const isToday = (dateStr: string) => {
-    const now = new Date();
-    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    return dateStr === today;
+    return dateStr === appNow.date;
   };
 
   const isFuture = (dateStr: string, startTime: string) => {
-    const reservationDate = new Date(`${dateStr}T${startTime}:00`);
-    return reservationDate > currentTime;
+    return minutesUntilSlot(dateStr, startTime, appNow) > 0;
   };
 
   const isInProgress = (dateStr: string, startTime: string, endTime: string) => {
-    const now = currentTime;
-    const reservationDate = new Date(`${dateStr}T${startTime}:00`);
-    const endDate = new Date(`${dateStr}T${endTime}:00`);
-    return now >= reservationDate && now < endDate;
+    return (
+      minutesUntilSlot(dateStr, startTime, appNow) <= 0 &&
+      minutesUntilSlot(dateStr, endTime, appNow) > 0
+    );
   };
 
   // Categorize reservations
@@ -238,12 +252,15 @@ function MyReservationsContent() {
   const ReservationCard = ({ reservation, showCountdown = true }: { reservation: Reservation; showCountdown?: boolean }) => {
     const inProgress = isInProgress(reservation.date, reservation.startTime, reservation.endTime);
     const countdown = showCountdown && !inProgress ? getCountdown(reservation.date, reservation.startTime) : null;
+    const needsRefund = reservation.payments?.some((payment) => payment.status === 'needs_refund');
 
     return (
       <div className={`bg-white rounded-2xl shadow-sm border border-[#E2E8F0] border-l-4 ${getStatusBorderColor(reservation.status)} p-4 relative transition-all duration-200 hover:shadow-md`}>
         {/* Status Badge */}
         <div className="absolute top-3 right-3">
-          {inProgress ? (
+          {needsRefund ? (
+            <span className="bg-amber-100 text-amber-800 text-[10px] font-bold px-2 py-1 rounded-full uppercase tracking-wide">Devolucion pendiente</span>
+          ) : inProgress ? (
             <span className="bg-blue-500 text-white text-[10px] font-bold px-2 py-1 rounded-full uppercase tracking-wide flex items-center gap-1">
               <span className="w-1.5 h-1.5 bg-white rounded-full animate-pulse"></span>
               En curso
@@ -355,9 +372,10 @@ function MyReservationsContent() {
           <div className="mt-3 grid grid-cols-2 gap-2">
             <button
               onClick={() => handlePay(reservation.id)}
-              className="bg-[#F7931E] hover:bg-[#E07D0A] text-white py-2.5 rounded-xl text-xs font-semibold transition-colors"
+              disabled={payingId === reservation.id}
+              className="bg-[#F7931E] hover:bg-[#E07D0A] disabled:opacity-50 text-white py-2.5 rounded-xl text-xs font-semibold transition-colors"
             >
-              Pagar ahora
+              {payingId === reservation.id ? 'Iniciando...' : 'Pagar ahora'}
             </button>
             <button
               onClick={() => setShowCancelModal(reservation.id)}
@@ -420,6 +438,27 @@ function MyReservationsContent() {
             <div>
               <p className="font-semibold text-sm">Pago rechazado o cancelado</p>
               <p className="text-xs text-red-600 mt-0.5">La reserva no se concretó. Puedes intentar nuevamente con otro medio de pago.</p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showProcessing && (
+        <div className="mx-4 mt-4 rounded-2xl border border-blue-200 bg-blue-50 px-4 py-3 text-blue-900 shadow-sm animate-slide-down">
+          <div className="flex items-start gap-3">
+            <div className="mt-0.5 h-5 w-5 animate-spin rounded-full border-2 border-blue-200 border-t-blue-700" />
+            <div>
+              <p className="text-sm font-semibold">Estamos verificando el resultado con Webpay</p>
+              <p className="mt-0.5 text-xs text-blue-700">
+                No intentes pagar nuevamente. Actualiza esta pagina en unos segundos para ver el estado final.
+              </p>
+              <button
+                type="button"
+                onClick={() => setShowProcessing(false)}
+                className="mt-1.5 text-xs font-semibold text-blue-800 underline"
+              >
+                Entendido
+              </button>
             </div>
           </div>
         </div>

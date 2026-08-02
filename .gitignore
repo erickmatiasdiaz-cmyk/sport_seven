@@ -1,7 +1,10 @@
 node_modules/
 .next/
 .qwen/
-.env
+.env*
+!.env.example
+.backups/
+coverage/
 .next-dev.log
 .next-dev.err.log
 tsconfig.tsbuildinfo

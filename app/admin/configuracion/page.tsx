@@ -134,13 +134,17 @@ function CourtConfigPage() {
       alert('Selecciona una imagen valida');
       return;
     }
+    if (file.size > 5 * 1024 * 1024) {
+      alert('La imagen original no puede superar 5 MB');
+      return;
+    }
 
     setProcessingImage(true);
     const reader = new FileReader();
     reader.onload = () => {
       const image = new window.Image();
       image.onload = () => {
-        const maxWidth = 1200;
+        const maxWidth = 800;
         const scale = Math.min(1, maxWidth / image.width);
         const canvas = document.createElement('canvas');
         canvas.width = Math.round(image.width * scale);
@@ -153,10 +157,13 @@ function CourtConfigPage() {
         }
 
         context.drawImage(image, 0, 0, canvas.width, canvas.height);
-        setFormData((current) => ({
-          ...current,
-          image: canvas.toDataURL('image/jpeg', 0.82),
-        }));
+        const optimizedImage = canvas.toDataURL('image/jpeg', 0.72);
+        if (optimizedImage.length > 350_000) {
+          setProcessingImage(false);
+          alert('La imagen procesada supera 350 KB. Usa una imagen mas pequena o una URL HTTPS.');
+          return;
+        }
+        setFormData((current) => ({ ...current, image: optimizedImage }));
         setProcessingImage(false);
       };
       image.onerror = () => {
@@ -339,7 +346,10 @@ function CourtConfigPage() {
                         fill
                         sizes="420px"
                         className="object-cover"
-                        unoptimized={formData.image.startsWith('data:')}
+                        unoptimized={
+                          formData.image.startsWith('data:') ||
+                          !formData.image.startsWith('https://images.unsplash.com/')
+                        }
                       />
                     </div>
                   ) : (
@@ -527,7 +537,10 @@ function CourtConfigPage() {
                         fill
                         sizes="80px"
                         className="object-cover"
-                        unoptimized={court.image.startsWith('data:')}
+                        unoptimized={
+                          court.image.startsWith('data:') ||
+                          !court.image.startsWith('https://images.unsplash.com/')
+                        }
                       />
                     </div>
                     <div className="flex-1">

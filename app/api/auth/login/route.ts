@@ -17,7 +17,7 @@ function getDummyHash() {
 // POST /api/auth/login
 export async function POST(request: NextRequest) {
   try {
-    const limited = rateLimit(request, {
+    const limited = await rateLimit(request, {
       keyPrefix: 'auth:login',
       maxRequests: 10,
       windowMs: 60 * 1000,
@@ -42,6 +42,14 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       );
     }
+
+    const accountLimited = await rateLimit(request, {
+      keyPrefix: 'auth:login-account',
+      identifier: String(email),
+      maxRequests: 20,
+      windowMs: 15 * 60 * 1000,
+    });
+    if (accountLimited) return accountLimited;
 
     // Busqueda case-insensitive: las cuentas antiguas pueden tener el email
     // con mayusculas (los nuevos registros se guardan en minusculas).

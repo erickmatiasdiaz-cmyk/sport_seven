@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAdmin } from '@/lib/auth';
 import { isValidDateString, isValidTimeString, normalizeText } from '@/lib/validation';
+import { timeToMinutes } from '@/lib/time';
+import { ACTIVE_RESERVATION_STATUSES, lockCourtDate, SlotUnavailableError } from '@/lib/booking';
+import { getPaymentHoldExpirationDate } from '@/lib/reservations';
 
 export async function GET(request: NextRequest) {
   try {
@@ -39,6 +42,9 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
+    const { response } = await requireAdmin(request);
+    if (response) return response;
+
     const body = await request.json().catch(() => null);
     if (!body || typeof body !== 'object') {
       return NextResponse.json(
@@ -46,9 +52,6 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       );
     }
-
-    const { response } = await requireAdmin(request);
-    if (response) return response;
 
     const { courtId, date, startTime, endTime, reason } = body;
 
@@ -66,21 +69,66 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const blockedSlot = await prisma.blockedSlot.create({
-      data: {
-        courtId,
-        date,
-        startTime,
-        endTime,
-        reason: (reason && normalizeText(reason, 200)) || 'Mantenimiento',
-      },
-      include: {
-        court: true,
-      },
+    const court = await prisma.court.findUnique({ where: { id: courtId } });
+    if (!court) {
+      return NextResponse.json({ error: 'Cancha no encontrada' }, { status: 404 });
+    }
+
+    if (
+      timeToMinutes(startTime) >= timeToMinutes(endTime) ||
+      startTime < court.openingTime ||
+      endTime > court.closingTime
+    ) {
+      return NextResponse.json(
+        { error: 'El bloqueo debe estar dentro del horario de apertura de la cancha' },
+        { status: 400 }
+      );
+    }
+
+    const blockedSlot = await prisma.$transaction(async (tx) => {
+      await lockCourtDate(tx, courtId, date);
+
+      await tx.reservation.updateMany({
+        where: {
+          courtId,
+          date,
+          status: 'pending_payment',
+          createdAt: { lt: getPaymentHoldExpirationDate() },
+        },
+        data: { status: 'expired' },
+      });
+
+      const reservation = await tx.reservation.findFirst({
+        where: {
+          courtId,
+          date,
+          status: { in: [...ACTIVE_RESERVATION_STATUSES] },
+          startTime: { lt: endTime },
+          endTime: { gt: startTime },
+        },
+        select: { id: true },
+      });
+      if (reservation) {
+        throw new SlotUnavailableError('Ya existe una reserva en ese horario');
+      }
+
+      return tx.blockedSlot.create({
+        data: {
+          courtId,
+          date,
+          startTime,
+          endTime,
+          reason: (reason && normalizeText(reason, 200)) || 'Mantenimiento',
+        },
+        include: { court: true },
+      });
     });
 
     return NextResponse.json(blockedSlot, { status: 201 });
   } catch (error: any) {
+    if (error instanceof SlotUnavailableError) {
+      return NextResponse.json({ error: error.message }, { status: 409 });
+    }
     const message = String(error?.message ?? '');
     if (message.includes('blocked_slots_no_overlap')) {
       return NextResponse.json(
