@@ -116,6 +116,11 @@ export default function LoginPage() {
                 className="input-premium"
                 placeholder="••••••••"
               />
+              <div className="mt-2 text-right">
+                <Link href="/recuperar" className="text-xs font-bold text-[#1FA3C8] hover:underline">
+                  Olvidaste tu contrasena?
+                </Link>
+              </div>
             </div>
 
             {/* Submit */}

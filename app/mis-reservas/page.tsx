@@ -6,6 +6,7 @@ import Link from 'next/link';
 import AuthGuard from '@/components/auth-guard';
 import { useAuth } from '@/contexts/AuthContext';
 import { redirectToWebpay } from '@/lib/redirect-to-webpay';
+import { getCurrentDateTimeInAppTimeZone, minutesUntilSlot } from '@/lib/time';
 
 interface Reservation {
   id: string;
@@ -16,8 +17,16 @@ interface Reservation {
   startTime: string;
   endTime: string;
   durationMinutes?: number;
+  amount?: number | null;
   status: string;
   createdAt: string;
+  payments?: Array<{
+    id: string;
+    amount: number;
+    status: string;
+    paidAt?: string | null;
+    createdAt: string;
+  }>;
   user?: {
     id: string;
     name: string;
@@ -43,9 +52,13 @@ function MyReservationsContent() {
   const [loading, setLoading] = useState(true);
   const [showSuccess, setShowSuccess] = useState(success === 'true' || paymentResult === 'success');
   const [showFailure, setShowFailure] = useState(paymentResult === 'failure');
+  const [showConflict, setShowConflict] = useState(paymentResult === 'conflict');
+  const [showProcessing, setShowProcessing] = useState(paymentResult === 'processing');
   const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const [payingId, setPayingId] = useState<string | null>(null);
   const [showCancelModal, setShowCancelModal] = useState<string | null>(null);
-  const [currentTime, setCurrentTime] = useState(new Date());
+  const [, setCurrentTime] = useState(new Date());
+  const appNow = getCurrentDateTimeInAppTimeZone();
 
   useEffect(() => {
     if (showSuccess) {
@@ -111,7 +124,11 @@ function MyReservationsContent() {
         throw new Error(data.error || 'Error');
       }
 
-      fetchReservations();
+      const cancelled = reservations.find((reservation) => reservation.id === id);
+      await fetchReservations();
+      if (cancelled?.status === 'confirmed') {
+        alert('Reserva cancelada. La devolucion del pago quedo pendiente de gestion.');
+      }
     } catch (error: any) {
       alert(error.message || 'Error al cancelar la reserva');
     } finally {
@@ -120,6 +137,7 @@ function MyReservationsContent() {
   };
 
   const handlePay = async (id: string) => {
+    setPayingId(id);
     try {
       const res = await fetch('/api/payments/transbank/create', {
         method: 'POST',
@@ -136,6 +154,8 @@ function MyReservationsContent() {
       redirectToWebpay(payment.url, payment.token);
     } catch (error: any) {
       alert(error.message || 'Error al iniciar pago');
+    } finally {
+      setPayingId(null);
     }
   };
 
@@ -158,12 +178,11 @@ function MyReservationsContent() {
   };
 
   const getCountdown = (dateStr: string, startTime: string) => {
-    const reservationDate = new Date(`${dateStr}T${startTime}:00`);
-    const diff = reservationDate.getTime() - currentTime.getTime();
-    if (diff < 0) return null;
-    const hours = Math.floor(diff / (1000 * 60 * 60));
-    const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
-    return { hours, minutes, totalMinutes: Math.floor(diff / (1000 * 60)) };
+    const totalMinutes = minutesUntilSlot(dateStr, startTime, appNow);
+    if (totalMinutes < 0) return null;
+    const hours = Math.floor(totalMinutes / 60);
+    const minutes = totalMinutes % 60;
+    return { hours, minutes, totalMinutes };
   };
 
   const getDurationLabel = (reservation: Reservation) => {
@@ -173,7 +192,11 @@ function MyReservationsContent() {
 
   const getPriceLabel = (reservation: Reservation) => {
     const duration = reservation.durationMinutes || 60;
-    const price = duration === 90 ? reservation.court.price90 : reservation.court.price60;
+    // Prefiere el monto congelado al crear la reserva (lo que realmente se
+    // cobra); el precio actual de la cancha es solo fallback para antiguas.
+    const price =
+      reservation.amount ||
+      (duration === 90 ? reservation.court.price90 : reservation.court.price60);
     if (!price) return null;
     return new Intl.NumberFormat('es-CL', {
       style: 'currency',
@@ -183,21 +206,18 @@ function MyReservationsContent() {
   };
 
   const isToday = (dateStr: string) => {
-    const now = new Date();
-    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    return dateStr === today;
+    return dateStr === appNow.date;
   };
 
   const isFuture = (dateStr: string, startTime: string) => {
-    const reservationDate = new Date(`${dateStr}T${startTime}:00`);
-    return reservationDate > currentTime;
+    return minutesUntilSlot(dateStr, startTime, appNow) > 0;
   };
 
   const isInProgress = (dateStr: string, startTime: string, endTime: string) => {
-    const now = currentTime;
-    const reservationDate = new Date(`${dateStr}T${startTime}:00`);
-    const endDate = new Date(`${dateStr}T${endTime}:00`);
-    return now >= reservationDate && now < endDate;
+    return (
+      minutesUntilSlot(dateStr, startTime, appNow) <= 0 &&
+      minutesUntilSlot(dateStr, endTime, appNow) > 0
+    );
   };
 
   // Categorize reservations
@@ -232,12 +252,15 @@ function MyReservationsContent() {
   const ReservationCard = ({ reservation, showCountdown = true }: { reservation: Reservation; showCountdown?: boolean }) => {
     const inProgress = isInProgress(reservation.date, reservation.startTime, reservation.endTime);
     const countdown = showCountdown && !inProgress ? getCountdown(reservation.date, reservation.startTime) : null;
+    const needsRefund = reservation.payments?.some((payment) => payment.status === 'needs_refund');
 
     return (
       <div className={`bg-white rounded-2xl shadow-sm border border-[#E2E8F0] border-l-4 ${getStatusBorderColor(reservation.status)} p-4 relative transition-all duration-200 hover:shadow-md`}>
         {/* Status Badge */}
         <div className="absolute top-3 right-3">
-          {inProgress ? (
+          {needsRefund ? (
+            <span className="bg-amber-100 text-amber-800 text-[10px] font-bold px-2 py-1 rounded-full uppercase tracking-wide">Devolucion pendiente</span>
+          ) : inProgress ? (
             <span className="bg-blue-500 text-white text-[10px] font-bold px-2 py-1 rounded-full uppercase tracking-wide flex items-center gap-1">
               <span className="w-1.5 h-1.5 bg-white rounded-full animate-pulse"></span>
               En curso
@@ -349,9 +372,10 @@ function MyReservationsContent() {
           <div className="mt-3 grid grid-cols-2 gap-2">
             <button
               onClick={() => handlePay(reservation.id)}
-              className="bg-[#F7931E] hover:bg-[#E07D0A] text-white py-2.5 rounded-xl text-xs font-semibold transition-colors"
+              disabled={payingId === reservation.id}
+              className="bg-[#F7931E] hover:bg-[#E07D0A] disabled:opacity-50 text-white py-2.5 rounded-xl text-xs font-semibold transition-colors"
             >
-              Pagar ahora
+              {payingId === reservation.id ? 'Iniciando...' : 'Pagar ahora'}
             </button>
             <button
               onClick={() => setShowCancelModal(reservation.id)}
@@ -370,6 +394,15 @@ function MyReservationsContent() {
       {/* Compact Header */}
       <header className="premium-top-gradient">
         <div className="relative header-container px-5 pt-6 pb-5">
+          <Link
+            href="/perfil"
+            aria-label="Mi perfil"
+            className="absolute top-6 right-5 w-9 h-9 bg-white/15 hover:bg-white/25 rounded-full flex items-center justify-center transition-colors"
+          >
+            <svg className="w-5 h-5 text-white" fill="none" stroke="currentColor" strokeWidth={1.8} viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M5.121 17.804A9 9 0 0118 20H9a4 4 0 01-3.879-2.196zM15 11a3 3 0 11-6 0 3 3 0 016 0z" />
+            </svg>
+          </Link>
           <h1 className="text-2xl font-extrabold text-white leading-tight">
             {showAdminMetadata ? 'Reservas del Sistema' : 'Mis Reservas'}
           </h1>
@@ -405,6 +438,52 @@ function MyReservationsContent() {
             <div>
               <p className="font-semibold text-sm">Pago rechazado o cancelado</p>
               <p className="text-xs text-red-600 mt-0.5">La reserva no se concretó. Puedes intentar nuevamente con otro medio de pago.</p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showProcessing && (
+        <div className="mx-4 mt-4 rounded-2xl border border-blue-200 bg-blue-50 px-4 py-3 text-blue-900 shadow-sm animate-slide-down">
+          <div className="flex items-start gap-3">
+            <div className="mt-0.5 h-5 w-5 animate-spin rounded-full border-2 border-blue-200 border-t-blue-700" />
+            <div>
+              <p className="text-sm font-semibold">Estamos verificando el resultado con Webpay</p>
+              <p className="mt-0.5 text-xs text-blue-700">
+                No intentes pagar nuevamente. Actualiza esta pagina en unos segundos para ver el estado final.
+              </p>
+              <button
+                type="button"
+                onClick={() => setShowProcessing(false)}
+                className="mt-1.5 text-xs font-semibold text-blue-800 underline"
+              >
+                Entendido
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Conflict Toast: pago recibido pero la reserva no se pudo confirmar */}
+      {showConflict && (
+        <div className="mx-4 mt-4 bg-amber-50 border border-amber-300 text-amber-900 px-4 py-3 rounded-2xl animate-slide-down shadow-sm">
+          <div className="flex items-start gap-2">
+            <div className="w-8 h-8 bg-amber-100 rounded-full flex items-center justify-center flex-shrink-0">
+              <svg className="w-4 h-4 text-amber-600" fill="currentColor" viewBox="0 0 20 20">
+                <path fillRule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 102 0V6a1 1 0 00-1-1z" clipRule="evenodd" />
+              </svg>
+            </div>
+            <div>
+              <p className="font-semibold text-sm">Tu pago fue recibido, pero la reserva no se pudo confirmar</p>
+              <p className="text-xs text-amber-700 mt-0.5">
+                El horario dejó de estar disponible mientras pagabas. Nos contactaremos contigo para gestionar la devolución.
+              </p>
+              <button
+                onClick={() => setShowConflict(false)}
+                className="text-xs font-semibold text-amber-800 underline mt-1.5"
+              >
+                Entendido
+              </button>
             </div>
           </div>
         </div>

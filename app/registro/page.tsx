@@ -96,9 +96,10 @@ export default function RegisterPage() {
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
                 required
-                minLength={6}
+                minLength={8}
+                maxLength={72}
                 className="input-premium"
-                placeholder="Minimo 6 caracteres"
+                placeholder="Minimo 8 caracteres"
               />
             </div>
 
@@ -116,6 +117,12 @@ export default function RegisterPage() {
             <Link href="/login" className="font-bold text-[#F7931E]">
               Inicia sesion
             </Link>
+          </p>
+          <p className="mt-3 text-center text-[11px] leading-4 text-[#94A3B8]">
+            Al crear tu cuenta aceptas los{' '}
+            <Link href="/terminos" className="font-semibold text-[#F7931E]">terminos</Link>
+            {' '}y la{' '}
+            <Link href="/privacidad" className="font-semibold text-[#F7931E]">politica de privacidad</Link>.
           </p>
         </div>
       </section>

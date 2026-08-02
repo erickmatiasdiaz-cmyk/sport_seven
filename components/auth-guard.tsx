@@ -12,7 +12,7 @@ interface Props {
 
 export default function AuthGuard({ children, requireAuth = true, requireAdmin = false }: Props) {
   const router = useRouter();
-  const { user, loading, isAuthenticated, isAdmin } = useAuth();
+  const { loading, isAuthenticated, isAdmin } = useAuth();
 
   useEffect(() => {
     if (loading) return;
@@ -28,7 +28,7 @@ export default function AuthGuard({ children, requireAuth = true, requireAdmin =
     }
   }, [loading, isAuthenticated, isAdmin, requireAuth, requireAdmin, router]);
 
-  if (loading) {
+  if (loading && (requireAuth || requireAdmin)) {
     return (
       <div className="min-h-screen bg-[#F6F8FA] flex justify-center items-center">
         <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-[#1FA3C8]"></div>

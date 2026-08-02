@@ -27,6 +27,8 @@ function HomeContent() {
   const { user } = useAuth();
   const [courts, setCourts] = useState<Court[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
   const sharedOpeningTime = courts[0]?.openingTime ?? '14:00';
   const sharedClosingTime = courts[0]?.closingTime ?? '23:00';
@@ -45,18 +47,22 @@ function HomeContent() {
   useEffect(() => {
     async function fetchCourts() {
       try {
+        setLoadError(null);
         const res = await fetch('/api/courts');
-        if (!res.ok) return;
+        if (!res.ok) throw new Error('No pudimos cargar las canchas en este momento.');
         setCourts(await res.json());
       } catch (error) {
         console.warn('No se pudieron cargar las canchas.', error);
+        setLoadError(
+          error instanceof Error ? error.message : 'No pudimos cargar las canchas en este momento.'
+        );
       } finally {
         setLoading(false);
       }
     }
 
     fetchCourts();
-  }, []);
+  }, [reloadKey]);
 
   return (
     <main className="page-content home-shell min-h-screen">
@@ -95,7 +101,7 @@ function HomeContent() {
             ) : (
               <Link
                 href="/login"
-                className="bg-white text-[#101828] px-3.5 py-1.5 rounded-full text-xs font-bold transition-all shadow-lg shadow-black/20"
+                className="bg-white text-[#101828] px-3.5 py-2.5 rounded-full text-xs font-bold transition-all shadow-lg shadow-black/20"
               >
                 Ingresar
               </Link>
@@ -119,7 +125,9 @@ function HomeContent() {
             <div className="inline-flex w-fit items-center gap-2 bg-white/12 backdrop-blur-md px-3.5 py-2 rounded-full border border-white/20">
               <div className="w-2 h-2 bg-[#22C55E] rounded-full animate-pulse"></div>
               <span className="text-white text-xs font-semibold">
-                Abierto hoy {sharedOpeningTime} - {sharedClosingTime}
+                {loadError
+                  ? 'Disponibilidad temporalmente no disponible'
+                  : `Abierto hoy ${sharedOpeningTime} - ${sharedClosingTime}`}
               </span>
             </div>
             <div className="grid grid-cols-2 gap-2">
@@ -134,7 +142,7 @@ function HomeContent() {
 
           <div className="hero-metrics mt-6 grid grid-cols-3 overflow-hidden rounded-[1.35rem] border border-white/14 bg-white/10 backdrop-blur-xl">
             <div>
-              <strong>{courts.length || 2}</strong>
+              <strong>{courts.length}</strong>
               <span>Canchas</span>
             </div>
             <div>
@@ -172,6 +180,25 @@ function HomeContent() {
                 </div>
               </div>
             ))}
+          </div>
+        ) : loadError ? (
+          <div className="rounded-3xl border border-amber-200 bg-amber-50 p-5 text-center">
+            <p className="font-bold text-amber-950">No pudimos mostrar la disponibilidad</p>
+            <p className="mt-1 text-sm text-amber-800">{loadError}</p>
+            <button
+              type="button"
+              onClick={() => {
+                setLoading(true);
+                setReloadKey((value) => value + 1);
+              }}
+              className="mt-4 rounded-2xl bg-amber-900 px-4 py-2.5 text-sm font-bold text-white"
+            >
+              Intentar nuevamente
+            </button>
+          </div>
+        ) : courts.length === 0 ? (
+          <div className="rounded-3xl border border-[#E2E8F0] bg-white p-6 text-center text-sm text-[#64748B]">
+            No hay canchas activas disponibles por ahora.
           </div>
         ) : (
           <div className="space-y-5 pb-6">

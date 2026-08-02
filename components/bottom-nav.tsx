@@ -9,7 +9,12 @@ export default function BottomNav() {
   const { user, logout, isAdmin } = useAuth();
 
   // Don't show nav on login/register pages
-  if (pathname === '/login' || pathname === '/registro') {
+  if (
+    pathname === '/login' ||
+    pathname === '/registro' ||
+    pathname === '/recuperar' ||
+    pathname === '/restablecer'
+  ) {
     return null;
   }
 

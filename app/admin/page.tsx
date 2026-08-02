@@ -319,6 +319,12 @@ function AdminPage() {
             </svg>
             Config
           </Link>
+          <Link
+            href="/admin/estado"
+            className="flex-1 py-2.5 px-3 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 text-[#64748B] hover:bg-[#F1F5F9]"
+          >
+            Estado
+          </Link>
         </div>
 
         {/* Tab Content */}

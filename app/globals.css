@@ -154,8 +154,106 @@
 body {
   color: var(--text-primary);
   background: var(--background);
+  font-family: 'Bricolage Grotesque Variable', 'Trebuchet MS', sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+.demo-banner {
+  position: relative;
+  z-index: 60;
+  border-bottom: 1px solid #fde68a;
+  background: #fffbeb;
+  padding: 8px 16px;
+  color: #92400e;
+  text-align: center;
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1.25rem;
+}
+
+.legal-footer {
+  padding: 28px 20px 112px;
+  color: #64748b;
+  text-align: center;
+  font-size: 0.72rem;
+}
+
+.legal-footer nav {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px 16px;
+}
+
+.legal-footer a {
+  color: #475569;
+  font-weight: 700;
+}
+
+.legal-footer a:hover {
+  color: var(--brand-secondary);
+}
+
+.legal-footer p {
+  margin-top: 12px;
+}
+
+.legal-document {
+  color: #475569;
+  font-size: 0.95rem;
+  line-height: 1.75;
+}
+
+.legal-document section + section {
+  margin-top: 28px;
+}
+
+.legal-document h2 {
+  margin-bottom: 8px;
+  color: #0f172a;
+  font-size: 1.05rem;
+  font-weight: 850;
+}
+
+.legal-updated {
+  margin-bottom: 28px;
+  border-radius: 14px;
+  background: #eef2f6;
+  padding: 10px 14px;
+  color: #64748b;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.contact-list {
+  display: grid;
+  gap: 12px;
+}
+
+.contact-list div {
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  background: white;
+  padding: 14px 16px;
+}
+
+.contact-list dt {
+  color: #94a3b8;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.contact-list dd {
+  margin-top: 3px;
+  color: #0f172a;
+  font-weight: 700;
+}
+
+.contact-list a {
+  color: var(--brand-primary-dark);
 }
 
 /* Mobile-first container */

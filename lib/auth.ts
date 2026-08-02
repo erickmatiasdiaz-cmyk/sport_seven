@@ -72,19 +72,20 @@ function getCookie(request: Request, name: string) {
   return cookie ? decodeURIComponent(cookie.slice(name.length + 1)) : null;
 }
 
-export function createSessionToken(userId: string) {
+export function createSessionToken(userId: string, sessionVersion = 0) {
   const payload = base64UrlEncode(JSON.stringify({
     sub: userId,
+    ver: sessionVersion,
     exp: Math.floor(Date.now() / 1000) + SESSION_TTL_SECONDS,
   }));
 
   return `${payload}.${sign(payload)}`;
 }
 
-export function setAuthCookie(response: NextResponse, userId: string) {
+export function setAuthCookie(response: NextResponse, userId: string, sessionVersion = 0) {
   response.cookies.set({
     name: SESSION_COOKIE_NAME,
-    value: createSessionToken(userId),
+    value: createSessionToken(userId, sessionVersion),
     httpOnly: true,
     sameSite: 'lax',
     secure: process.env.NODE_ENV === 'production',
@@ -113,7 +114,7 @@ export async function getCurrentUser(request: Request): Promise<UserSession | nu
   if (!payload || !signature || !verifySignature(payload, signature)) return null;
 
   try {
-    const decoded = JSON.parse(base64UrlDecode(payload)) as { sub?: string; exp?: number };
+    const decoded = JSON.parse(base64UrlDecode(payload)) as { sub?: string; exp?: number; ver?: number };
     if (!decoded.sub || !decoded.exp || decoded.exp < Math.floor(Date.now() / 1000)) {
       return null;
     }
@@ -126,10 +127,15 @@ export async function getCurrentUser(request: Request): Promise<UserSession | nu
         email: true,
         phone: true,
         role: true,
+        sessionVersion: true,
       },
     });
 
     if (!user) return null;
+
+    // Tokens emitidos antes de un cambio de contraseña quedan invalidados.
+    // Los tokens antiguos sin "ver" cuentan como version 0.
+    if ((decoded.ver ?? 0) !== user.sessionVersion) return null;
 
     return {
       id: user.id,

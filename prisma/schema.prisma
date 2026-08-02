@@ -18,10 +18,26 @@ model User {
   phone     String?
   password  String
   role      String         @default("user") // "user" or "admin"
+  // Se incrementa al cambiar la contraseña para invalidar sesiones emitidas antes.
+  sessionVersion Int       @default(0)
   createdAt DateTime       @default(now())
   reservations Reservation[]
+  passwordResetTokens PasswordResetToken[]
 
   @@map("users")
+}
+
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId, expiresAt])
+  @@map("password_reset_tokens")
 }
 
 model Court {
@@ -55,6 +71,9 @@ model Reservation {
   startTime       String
   endTime         String
   durationMinutes Int      @default(60)
+  // Monto en CLP congelado al crear la reserva; el cobro usa este valor para
+  // que un cambio de precio de la cancha no altere reservas ya tomadas.
+  amount          Int?
   status          String   @default("confirmed")
   createdAt       DateTime @default(now())
   payments        Payment[]
@@ -71,8 +90,8 @@ model Payment {
   provider          String       @default("transbank")
   providerPaymentId String?
   preferenceId      String?      // Legacy MercadoPago (se conserva por historial)
-  token             String?      // Token de Webpay Plus (token_ws)
-  buyOrder          String?      // buy_order enviado a Webpay
+  token             String?      @unique // Token de Webpay Plus (token_ws)
+  buyOrder          String?      @unique // buy_order enviado a Webpay
   authorizationCode String?      // Codigo de autorizacion entregado por Webpay
   paymentTypeCode   String?      // VD (debito), VC/VN (credito), VP (prepago), etc.
   installments      Int?
@@ -82,13 +101,16 @@ model Payment {
   status            String       @default("pending")
   checkoutUrl       String?
   rawStatus         String?
+  refundAmount      Int?
+  refundType        String?
+  refundAuthorizationCode String?
+  refundedAt        DateTime?
   createdAt         DateTime     @default(now())
   updatedAt         DateTime     @updatedAt
   paidAt            DateTime?
 
   @@index([reservationId])
   @@index([providerPaymentId])
-  @@index([token])
   @@map("payments")
 }
 

@@ -1,13 +1,23 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { ensureBootstrapData } from '@/lib/bootstrap';
 import { prisma } from '@/lib/prisma';
-import { comparePassword, setAuthCookie } from '@/lib/auth';
+import { comparePassword, hashPassword, setAuthCookie } from '@/lib/auth';
 import { rateLimit } from '@/lib/rate-limit';
+
+// Hash de una clave aleatoria: se compara contra el cuando el email no existe
+// para que la respuesta demore lo mismo y no se pueda enumerar usuarios.
+let dummyHashPromise: Promise<string> | null = null;
+function getDummyHash() {
+  if (!dummyHashPromise) {
+    dummyHashPromise = hashPassword(crypto.randomUUID());
+  }
+  return dummyHashPromise;
+}
 
 // POST /api/auth/login
 export async function POST(request: NextRequest) {
   try {
-    const limited = rateLimit(request, {
+    const limited = await rateLimit(request, {
       keyPrefix: 'auth:login',
       maxRequests: 10,
       windowMs: 60 * 1000,
@@ -33,12 +43,22 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Find user
-    const user = await prisma.user.findUnique({
-      where: { email: String(email).trim() },
+    const accountLimited = await rateLimit(request, {
+      keyPrefix: 'auth:login-account',
+      identifier: String(email),
+      maxRequests: 20,
+      windowMs: 15 * 60 * 1000,
+    });
+    if (accountLimited) return accountLimited;
+
+    // Busqueda case-insensitive: las cuentas antiguas pueden tener el email
+    // con mayusculas (los nuevos registros se guardan en minusculas).
+    const user = await prisma.user.findFirst({
+      where: { email: { equals: String(email).trim(), mode: 'insensitive' } },
     });
 
     if (!user) {
+      await comparePassword(String(password), await getDummyHash());
       return NextResponse.json(
         { error: 'Email o contraseña incorrectos' },
         { status: 401 }
@@ -46,7 +66,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Verify password
-    const isValidPassword = await comparePassword(password, user.password);
+    const isValidPassword = await comparePassword(String(password), user.password);
 
     if (!isValidPassword) {
       return NextResponse.json(
@@ -64,7 +84,7 @@ export async function POST(request: NextRequest) {
     };
 
     const response = NextResponse.json({ user: userSession });
-    setAuthCookie(response, user.id);
+    setAuthCookie(response, user.id, user.sessionVersion);
 
     return response;
   } catch (error) {

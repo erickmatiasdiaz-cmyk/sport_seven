@@ -1,13 +1,14 @@
 import type { Metadata } from 'next';
-import { Inter } from 'next/font/google';
+import '@fontsource-variable/bricolage-grotesque';
 import './globals.css';
 import { AuthProvider } from '@/contexts/AuthContext';
 import BottomNav from '@/components/bottom-nav';
-
-const inter = Inter({ subsets: ['latin'] });
+import EnvironmentBanner from '@/components/environment-banner';
+import LegalFooter from '@/components/legal-footer';
+import { siteConfig } from '@/lib/site-config';
 
 export const metadata: Metadata = {
-  metadataBase: new URL('https://sport-seven-flame.vercel.app'),
+  metadataBase: new URL(siteConfig.appUrl),
   title: 'Sport Seven - Reserva Cancha',
   description: 'Sistema de reserva de canchas deportivas',
   icons: {
@@ -38,10 +39,12 @@ export default function RootLayout({
 }) {
   return (
     <html lang="es">
-      <body className={inter.className}>
+      <body>
         <AuthProvider>
           <div className="mobile-container">
+            <EnvironmentBanner />
             {children}
+            <LegalFooter />
             <BottomNav />
           </div>
         </AuthProvider>

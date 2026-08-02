@@ -1,96 +1,89 @@
-# Reserva Cancha - Sport Seven
+# Sport Seven
 
-Sistema de reserva de canchas de futbol para el complejo deportivo Sport Seven.
+Plataforma web para reservar y pagar canchas deportivas. Incluye agenda por
+cancha, bloqueos operativos, cuentas de clientes, panel administrativo,
+Webpay Plus, devoluciones, reportes y recuperacion de contrasena.
 
-## Tecnologias
+## Stack
 
-- Next.js App Router
-- React
-- TypeScript
-- Tailwind CSS
-- Prisma
-- PostgreSQL en Supabase
+- Next.js 16 App Router, React 19 y TypeScript
+- Prisma 5 y PostgreSQL en Supabase
+- Transbank Webpay Plus
+- Resend para correo transaccional
+- Vercel para hosting, funciones y cron
 
-## Variables de entorno
+## Inicio local
 
-El proyecto esta conectado al proyecto Supabase `sport_seven`:
-
-```bash
-DATABASE_URL="postgresql://postgres:PASSWORD@db.krxawudnypjazsqwswel.supabase.co:5432/postgres?schema=public"
-AUTH_SECRET="un-secreto-largo-y-aleatorio"
-ENABLE_BOOTSTRAP_DATA="false"
-ENABLE_PUBLIC_REGISTRATION="true"
-BOOTSTRAP_ADMIN_EMAIL=""
-BOOTSTRAP_ADMIN_PASSWORD=""
-NEXT_PUBLIC_APP_URL="https://tu-dominio.vercel.app"
-TRANSBANK_ENVIRONMENT="integration"
-TRANSBANK_COMMERCE_CODE=""
-TRANSBANK_API_KEY=""
-PAYMENT_MODE="full"
-RESERVATION_DEPOSIT_AMOUNT="5000"
-PAYMENT_HOLD_MINUTES="5"
-```
-
-Reemplaza `PASSWORD` por la contrasena real de la base de datos de Supabase.
-
-## Ejecucion local
+Requisitos: Node.js 20.9 a 24 y una base PostgreSQL compatible.
 
 ```bash
-npm install
+npm ci
+npx prisma migrate deploy
 npm run dev
 ```
 
-Abre http://localhost:3000.
+La aplicacion queda disponible en `http://localhost:3000`.
+
+1. Duplica `.env.example` como `.env`.
+2. Completa las conexiones de base y `AUTH_SECRET`.
+3. Usa Transbank en `integration` para desarrollo.
+4. No uses credenciales de produccion en el entorno local.
 
 ## Verificacion
 
 ```bash
-npm run lint
-npm run build
-npm audit --audit-level=moderate
+npm run check
+npm audit --audit-level=high
 ```
 
-## Base de datos
+`npm run check` ejecuta lint, tipos, pruebas y build de produccion. CI repite
+la misma barrera en cada pull request.
 
-Las migraciones fueron aplicadas en Supabase con el conector de Supabase. El build no ejecuta `prisma migrate deploy`; solo corre:
+## Arquitectura
 
-```bash
-prisma generate && next build
-```
+- Las paginas y Route Handlers viven en `app/`.
+- Prisma es el unico acceso de la aplicacion a PostgreSQL.
+- `DATABASE_URL` usa Supavisor y el rol limitado `sportseven_app`.
+- `DIRECT_URL` usa el rol propietario solo para migraciones.
+- Las cookies de sesion son firmadas, HTTP-only, Secure en produccion y
+  versionadas para invalidarse al cambiar la contrasena.
+- RLS bloquea la Data API de Supabase; la autorizacion tambien se valida en
+  cada Route Handler.
+- Las escrituras API validan origen. El unico POST externo permitido es el
+  retorno oficial de Webpay.
+- Reservas y bloqueos se serializan por cancha/fecha y PostgreSQL impide
+  solapamientos como defensa final.
+- El rate limit se comparte entre funciones serverless mediante
+  `app_private.rate_limit_buckets`.
 
-Para nuevos entornos, aplica las migraciones Prisma antes de iniciar la app:
+## Flujo de pago
 
-```bash
-npx prisma migrate deploy
-npx prisma db seed
-```
+1. La reserva queda `pending_payment` durante `PAYMENT_HOLD_MINUTES`.
+2. `/api/payments/transbank/create` persiste un intento antes de llamar a
+   Webpay y devuelve su URL/token.
+3. Webpay vuelve a `/api/payments/transbank/commit`.
+4. El callback se reclama atomicamente y se recupera con `status` de
+   Transbank si el `commit` es incierto.
+5. Un cobro que no puede confirmar su reserva queda `needs_refund` y un admin
+   puede ejecutar la devolucion desde Reportes.
 
-## Seguridad
+No marques pagos manualmente como aprobados ni confirmes reservas pagadas
+directamente en la base.
 
-- La sesion se valida en servidor con cookie HTTP-only firmada.
-- Las APIs ya no aceptan `userId`, `userRole` ni `x-user-role` desde el cliente como autorizacion.
-- Supabase tiene RLS habilitado y politicas deny-all para la Data API.
-- La base bloquea reservas solapadas por cancha, fecha y horario.
-- Transbank Webpay Plus confirma reservas solo tras un `commit` autorizado contra Transbank.
-- `ENABLE_BOOTSTRAP_DATA` debe permanecer en `false` en produccion.
-- `ENABLE_PUBLIC_REGISTRATION` permite que clientes creen cuenta desde el login; las pantallas admin siguen protegidas por rol.
+## Operacion
 
-## Transbank Webpay Plus
+- El cron `/api/cron/expire-reservations` expira holds y limpia rate limits y
+  tokens de recuperacion. Requiere `CRON_SECRET`.
+- `/api/health` confirma conectividad basica sin revelar secretos.
+- `/admin/estado` muestra al administrador las precondiciones de produccion.
+- Las migraciones se aplican fuera del build con `prisma migrate deploy`.
+- Nunca uses `prisma db push` en produccion.
 
-El flujo de pago usa Webpay Plus:
+## Documentacion
 
-1. La reserva se crea como `pending_payment` y retiene el horario solo por `PAYMENT_HOLD_MINUTES`.
-2. `/api/payments/transbank/create` inicia una transaccion en Webpay y devuelve `{ url, token }`.
-3. El navegador hace un POST de formulario con `token_ws` a la URL de Webpay y el usuario paga.
-4. Webpay redirige de vuelta a `/api/payments/transbank/commit`, que hace el `commit` contra Transbank.
-5. Si la transaccion queda `AUTHORIZED` (response_code 0), la reserva pasa a `confirmed`; si no, a `payment_failed`.
+- [Despliegue y rollback](DEPLOY_VERCEL.md)
+- [Entrega y transferencia](HANDOFF.md)
+- [Variables de entorno](.env.example)
 
-A diferencia de un webhook, la confirmacion es sincrona en el retorno del navegador. La `return_url` se arma desde `NEXT_PUBLIC_APP_URL`, por lo que debe apuntar al dominio publico.
-
-Si `PAYMENT_MODE=full`, se cobra el precio completo de la cancha. Si `PAYMENT_MODE=deposit`, se cobra el monto fijo de `RESERVATION_DEPOSIT_AMOUNT`.
-
-Para pruebas usa `TRANSBANK_ENVIRONMENT="integration"` (con las credenciales vacias toma las llaves publicas de integracion de Transbank). Para cobros reales, define `TRANSBANK_ENVIRONMENT="production"`, `TRANSBANK_COMMERCE_CODE` y `TRANSBANK_API_KEY` con las credenciales que entrega Transbank.
-
-## Acceso
-
-La aplicacion esta cerrada para administradores. No publiques claves ni contrasenas en el repositorio. Si necesitas crear un admin inicial en un entorno nuevo, usa `BOOTSTRAP_ADMIN_EMAIL` y `BOOTSTRAP_ADMIN_PASSWORD` como variables privadas.
+El contenido legal incluido es una base operativa, no reemplaza la revision
+de un abogado ni la identidad real del operador.
