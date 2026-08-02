@@ -53,6 +53,14 @@ proyecto. Antes de operar ventas se recomienda una de estas medidas:
 El backup interno contiene datos personales y hashes de contrasena. Debe
 permanecer privado y eliminarse cuando exista un backup externo aceptado.
 
+## Bloqueo externo de CI
+
+El workflow de GitHub Actions no llega a iniciar porque GitHub informa que la
+cuenta esta bloqueada por un problema de facturacion. No es un fallo de lint,
+pruebas o build: el runner se detiene antes de ejecutar el primer paso. El
+propietario debe regularizar Billing/Actions y volver a ejecutar el PR antes
+del traspaso definitivo.
+
 ## Traspaso
 
 1. Transferir el repositorio GitHub o moverlo a la organizacion compradora.
